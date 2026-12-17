@@ -1,9 +1,12 @@
 const net=require('net'),http=require('http'),crypto=require('crypto');
 const clients=new Set(), latest=new Map();let devices=[],accounts=[];try{const d=require('./data.json');devices=d.devices||[];accounts=d.accounts||[]}catch{} const fs=require('fs');function save(){try{fs.writeFileSync(__dirname+'/data.json',JSON.stringify({devices,accounts}))}catch{}}
 // --- Backend chat General Discussion (migrasi Supabase, 18 Des 2026) ---
-// Rute /chat/* di service Railway yang sama. Token via env CHAT_TOKEN.
+// Rute /chat/* di service Railway yang sama. Autentikasi: SHA-256 token tertanam
+// (token asli tidak pernah masuk repo); env CHAT_TOKEN tetap didukung untuk rotasi.
 // Data JSON di disk (chat-data.json); seed via POST /chat/api/import (token).
 const CHAT_TOKEN=process.env.CHAT_TOKEN||'';
+const CHAT_TOKEN_SHA256='d081197ad60315e40856ec44560312627e301392815d87cedf4f7d55666cab3d';
+function chatAuthorized(tok){if(!tok)return false;const digest=crypto.createHash('sha256').update(String(tok)).digest();const embedded=Buffer.from(CHAT_TOKEN_SHA256,'hex');if(digest.length===embedded.length&&crypto.timingSafeEqual(digest,embedded))return true;if(CHAT_TOKEN){const envDigest=crypto.createHash('sha256').update(CHAT_TOKEN).digest();if(crypto.timingSafeEqual(digest,envDigest))return true}return false}
 const CHAT_FILE=__dirname+'/chat-data.json';
 let chatDb={seq:0,roomName:'General Discussion',members:[],messages:[]};
 try{chatDb=JSON.parse(fs.readFileSync(CHAT_FILE,'utf8'))}catch{}
@@ -14,7 +17,7 @@ function handleChat(req,res,u,body){
   const json=(code,o)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(o))};
   if(u.pathname==='/chat/health')return json(200,{ok:true,service:'general-discussion-chat',messages:chatDb.messages.length});
   const tok=req.headers['x-chat-token']||u.searchParams.get('token')||'';
-  if(!CHAT_TOKEN||tok!==CHAT_TOKEN)return json(401,{error:'unauthorized'});
+  if(!chatAuthorized(tok))return json(401,{error:'unauthorized'});
   let b={};try{b=JSON.parse(body||'{}')}catch{}
   if(req.method==='GET'&&u.pathname==='/chat/api/messages'){const after=Number(u.searchParams.get('after')||0);const limit=Math.min(Number(u.searchParams.get('limit')||100),500);return json(200,{messages:chatDb.messages.filter(m=>m.id>after).slice(-limit),seq:chatDb.seq})}
   if(req.method==='GET'&&u.pathname==='/chat/api/members')return json(200,{members:chatDb.members});
