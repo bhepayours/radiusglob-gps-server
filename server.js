@@ -1,7 +1,50 @@
 const net=require('net'),http=require('http'),crypto=require('crypto');
 const clients=new Set(), latest=new Map();let devices=[],accounts=[];try{const d=require('./data.json');devices=d.devices||[];accounts=d.accounts||[]}catch{} const fs=require('fs');function save(){try{fs.writeFileSync(__dirname+'/data.json',JSON.stringify({devices,accounts}))}catch{}}
+// --- Backend chat General Discussion (migrasi Supabase, 18 Des 2026) ---
+// Rute /chat/* di service Railway yang sama. Token via env CHAT_TOKEN.
+// Data JSON di disk (chat-data.json); seed via POST /chat/api/import (token).
+const CHAT_TOKEN=process.env.CHAT_TOKEN||'';
+const CHAT_FILE=__dirname+'/chat-data.json';
+let chatDb={seq:0,roomName:'General Discussion',members:[],messages:[]};
+try{chatDb=JSON.parse(fs.readFileSync(CHAT_FILE,'utf8'))}catch{}
+const chatClients=new Set();
+function chatSave(){try{fs.writeFileSync(CHAT_FILE+'.tmp',JSON.stringify(chatDb));fs.renameSync(CHAT_FILE+'.tmp',CHAT_FILE)}catch(e){console.error('chat save',e)}}
+function chatBroadcast(ev,data){const line='event: '+ev+'\ndata: '+JSON.stringify(data)+'\n\n';for(const r of chatClients){try{r.write(line)}catch{chatClients.delete(r)}}}
+function handleChat(req,res,u,body){
+  const json=(code,o)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(o))};
+  if(u.pathname==='/chat/health')return json(200,{ok:true,service:'general-discussion-chat',messages:chatDb.messages.length});
+  const tok=req.headers['x-chat-token']||u.searchParams.get('token')||'';
+  if(!CHAT_TOKEN||tok!==CHAT_TOKEN)return json(401,{error:'unauthorized'});
+  let b={};try{b=JSON.parse(body||'{}')}catch{}
+  if(req.method==='GET'&&u.pathname==='/chat/api/messages'){const after=Number(u.searchParams.get('after')||0);const limit=Math.min(Number(u.searchParams.get('limit')||100),500);return json(200,{messages:chatDb.messages.filter(m=>m.id>after).slice(-limit),seq:chatDb.seq})}
+  if(req.method==='GET'&&u.pathname==='/chat/api/members')return json(200,{members:chatDb.members});
+  if(req.method==='GET'&&u.pathname==='/chat/api/export')return json(200,chatDb);
+  if(req.method==='GET'&&u.pathname==='/chat/api/stream'){res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache',Connection:'keep-alive'});res.write('event: hello\ndata: {}\n\n');chatClients.add(res);const ping=setInterval(()=>{try{res.write(': ping\n\n')}catch{clearInterval(ping)}},25000);req.on('close',()=>{clearInterval(ping);chatClients.delete(res)});return}
+  if(req.method==='POST'&&u.pathname==='/chat/api/import'){
+    if(chatDb.messages.length&&!b.force)return json(409,{error:'sudah ada data, pakai force:true untuk timpa',messages:chatDb.messages.length});
+    const msgs=(b.messages||[]).map((m,i)=>({id:i+1,cid:m.cid||null,from:m.from,kind:m.kind||'text',room:m.room||'semua',text:String(m.text||'').slice(0,8000),ts:m.ts||new Date().toISOString()}));
+    chatDb={seq:msgs.length,roomName:b.roomName||'General Discussion',members:b.members||[],messages:msgs};chatSave();
+    return json(200,{ok:true,messages:msgs.length,members:chatDb.members.length});
+  }
+  if(req.method==='POST'&&u.pathname==='/chat/api/presence'){
+    const m=chatDb.members.find(x=>x.name===b.name);
+    if(m){m.lastSeen=Date.now();if(b.typingUntil)m.typingUntil=b.typingUntil;else delete m.typingUntil}
+    else if(b.name)chatDb.members.push({name:b.name,role:b.role||'member',lastSeen:Date.now()});
+    chatSave();chatBroadcast('presence',{members:chatDb.members});return json(200,{ok:true});
+  }
+  if(req.method==='POST'&&u.pathname==='/chat/api/messages'){
+    if(!b.from||!b.text)return json(400,{error:'from/text wajib'});
+    if(b.cid&&chatDb.messages.some(m=>m.cid===b.cid))return json(200,{ok:true,dup:true});
+    const msg={id:++chatDb.seq,cid:b.cid||null,from:b.from,kind:b.kind||'text',room:b.room||'semua',text:String(b.text).slice(0,8000),ts:new Date().toISOString()};
+    chatDb.messages.push(msg);chatSave();chatBroadcast('message',msg);return json(201,{ok:true,message:msg});
+  }
+  return json(404,{error:'not found'});
+}
+// --- akhir backend chat ---
+
 function send(ws,obj){const p=Buffer.from(JSON.stringify(obj));let h;if(p.length<126)h=Buffer.from([129,p.length]);else if(p.length<65536){h=Buffer.alloc(4);h[0]=129;h[1]=126;h.writeUInt16BE(p.length,2)}else{h=Buffer.alloc(10);h[0]=129;h[1]=127;h.writeBigUInt64BE(BigInt(p.length),2)}ws.write(Buffer.concat([h,p]))}
-const server=http.createServer((req,res)=>{res.setHeader('Access-Control-Allow-Origin','*');res.setHeader('Access-Control-Allow-Headers','Content-Type');res.setHeader('Access-Control-Allow-Methods','GET,POST,PUT,DELETE,OPTIONS');if(req.method==='OPTIONS')return res.end();const u=new URL(req.url,'http://x');const json=o=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(o))};let body='';req.on('data',c=>body+=c);req.on('end',()=>{let b={};try{b=JSON.parse(body||'{}')}catch{}
+const server=http.createServer((req,res)=>{res.setHeader('Access-Control-Allow-Origin','*');res.setHeader('Access-Control-Allow-Headers','Content-Type,X-Chat-Token');res.setHeader('Access-Control-Allow-Methods','GET,POST,PUT,DELETE,OPTIONS');if(req.method==='OPTIONS')return res.end();const u=new URL(req.url,'http://x');const json=o=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify(o))};let body='';req.on('data',c=>body+=c);req.on('end',()=>{let b={};try{b=JSON.parse(body||'{}')}catch{}
+if(u.pathname.startsWith('/chat/'))return handleChat(req,res,u,body);
 if(u.pathname==='/admin'){res.setHeader('Content-Type','text/html');return res.end(`<meta name=viewport content='width=device-width'><h2>Radiusglob Admin</h2><h3>Device</h3><input id=imei placeholder=IMEI><input id=name placeholder='Nama/Plat'><input id=owner placeholder=Pemilik><button onclick=addD()>Tambah</button><div id=dl></div><h3>Akun</h3><input id=an placeholder=Nama><input id=ae placeholder=Email><input id=ap type=password placeholder=Password><button onclick=addA()>Tambah Akun</button><div id=al></div><script>async function load(){let d=await(await fetch('/api/devices')).json();dl.innerHTML=d.map(x=>x.imei+' '+x.name+' <button onclick=delD(\''+x.imei+'\')>Hapus</button> <button onclick=editD(\''+x.imei+'\')>Edit</button>').join('<br>');let a=await(await fetch('/api/accounts')).json();al.innerHTML=a.map(x=>x.name+' '+x.email+' <button onclick=delA(\''+x.email+'\')>Hapus</button>').join('<br>')}async function addD(){await fetch('/api/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({imei:imei.value,name:name.value,owner:owner.value})});load()}async function delD(i){await fetch('/api/devices/'+i,{method:'DELETE'});load()}async function editD(i){let n=prompt('Nama baru');if(n)await fetch('/api/devices/'+i,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n})});load()}async function addA(){await fetch('/api/accounts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:an.value,email:ae.value,password:ap.value})});load()}async function delA(e){await fetch('/api/accounts/'+encodeURIComponent(e),{method:'DELETE'});load()}load()</script>`)}
 if(u.pathname==='/api/devices'&&req.method==='GET')return json(devices);
 if(u.pathname==='/api/devices'&&req.method==='POST'){devices=devices.filter(x=>x.imei!==b.imei);devices.push(b);save();return json({ok:true,devices})}
