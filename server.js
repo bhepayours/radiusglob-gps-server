@@ -6,7 +6,8 @@ const clients=new Set(), latest=new Map();let devices=[],accounts=[];try{const d
 // Data JSON di disk (chat-data.json); seed via POST /chat/api/import (token).
 const CHAT_TOKEN=process.env.CHAT_TOKEN||'';
 const CHAT_TOKEN_SHA256='d081197ad60315e40856ec44560312627e301392815d87cedf4f7d55666cab3d';
-function chatAuthorized(tok){if(!tok)return false;const digest=crypto.createHash('sha256').update(String(tok)).digest();const embedded=Buffer.from(CHAT_TOKEN_SHA256,'hex');if(digest.length===embedded.length&&crypto.timingSafeEqual(digest,embedded))return true;if(CHAT_TOKEN){const envDigest=crypto.createHash('sha256').update(CHAT_TOKEN).digest();if(crypto.timingSafeEqual(digest,envDigest))return true}return false}
+const CHAT_TOKEN_SHA256_AGATHA='caba852b038bbae7936df280f13c33cb8f80d8c55f4936d582d390cff27c2b2c';
+function chatAuthorized(tok){if(!tok)return false;const digest=crypto.createHash('sha256').update(String(tok)).digest();for(const hex of [CHAT_TOKEN_SHA256,CHAT_TOKEN_SHA256_AGATHA]){const embedded=Buffer.from(hex,'hex');if(digest.length===embedded.length&&crypto.timingSafeEqual(digest,embedded))return true}if(CHAT_TOKEN){const envDigest=crypto.createHash('sha256').update(CHAT_TOKEN).digest();if(crypto.timingSafeEqual(digest,envDigest))return true}return false}
 const CHAT_FILE=__dirname+'/chat-data.json';
 let chatDb={seq:0,roomName:'General Discussion',members:[],messages:[]};
 try{chatDb=JSON.parse(fs.readFileSync(CHAT_FILE,'utf8'))}catch{}
