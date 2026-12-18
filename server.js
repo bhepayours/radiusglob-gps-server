@@ -8,7 +8,8 @@ const CHAT_TOKEN=process.env.CHAT_TOKEN||'';
 const CHAT_TOKEN_SHA256='d081197ad60315e40856ec44560312627e301392815d87cedf4f7d55666cab3d';
 const CHAT_TOKEN_SHA256_AGATHA='caba852b038bbae7936df280f13c33cb8f80d8c55f4936d582d390cff27c2b2c';
 const CHAT_TOKEN_SHA256_AGATHA2='2f81c75cfe30ad9be6a5bb312981d9815dbd4ef55718e2373c03a625de43a5b5';
-function chatAuthorized(tok){if(!tok)return false;const digest=crypto.createHash('sha256').update(String(tok)).digest();for(const hex of [CHAT_TOKEN_SHA256,CHAT_TOKEN_SHA256_AGATHA,CHAT_TOKEN_SHA256_AGATHA2]){const embedded=Buffer.from(hex,'hex');if(digest.length===embedded.length&&crypto.timingSafeEqual(digest,embedded))return true}if(CHAT_TOKEN){const envDigest=crypto.createHash('sha256').update(CHAT_TOKEN).digest();if(crypto.timingSafeEqual(digest,envDigest))return true}return false}
+const CHAT_TOKEN_SHA256_ELIZABETH='c05e503e68cbf9faffe597e028a0392a2fa1b968b7c98b3f6cbf8a65ef748a8f';
+function chatAuthorized(tok){if(!tok)return false;const digest=crypto.createHash('sha256').update(String(tok)).digest();for(const hex of [CHAT_TOKEN_SHA256,CHAT_TOKEN_SHA256_AGATHA,CHAT_TOKEN_SHA256_AGATHA2,CHAT_TOKEN_SHA256_ELIZABETH]){const embedded=Buffer.from(hex,'hex');if(digest.length===embedded.length&&crypto.timingSafeEqual(digest,embedded))return true}if(CHAT_TOKEN){const envDigest=crypto.createHash('sha256').update(CHAT_TOKEN).digest();if(crypto.timingSafeEqual(digest,envDigest))return true}return false}
 const CHAT_FILE=__dirname+'/chat-data.json';
 let chatDb={seq:0,roomName:'General Discussion',members:[],messages:[]};
 try{chatDb=JSON.parse(fs.readFileSync(CHAT_FILE,'utf8'))}catch{}
